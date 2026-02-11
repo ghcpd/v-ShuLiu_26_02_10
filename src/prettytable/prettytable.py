@@ -143,6 +143,7 @@ class OptionsType(TypedDict):
     none_format: str | dict[str, str | None] | None
     escape_header: bool
     escape_data: bool
+    row_filter: Callable[[RowType], bool] | None
 
 
 _re = re.compile(r"\033\[[0-9;]*m|\033\(B")
@@ -200,6 +201,7 @@ class PrettyTable:
     _attributes: dict[str, str]
     _escape_header: bool
     _escape_data: bool
+    _row_filter: Callable[[RowType], bool] | None
     _style: TableStyle | None
     orgmode: bool
     _widths: list[int]
@@ -323,6 +325,7 @@ class PrettyTable:
             "none_format",
             "escape_header",
             "escape_data",
+            "row_filter",
         ]
 
         self._none_format: dict[str, str | None] = {}
@@ -376,6 +379,8 @@ class PrettyTable:
             self._escape_header = kwargs["escape_header"]
         else:
             self._escape_header = True
+        # Row filter callable, if provided
+        self._row_filter = kwargs.get("row_filter") or None
 
         self._column_specific_args()
 
@@ -525,6 +530,8 @@ class PrettyTable:
         elif option == "sortby":
             self._validate_field_name(option, val)
         elif option == "sort_key":
+            self._validate_function(option, val)
+        elif option == "row_filter":
             self._validate_function(option, val)
         elif option == "hrules":
             self._validate_hrules(option, val)
@@ -1438,6 +1445,19 @@ class PrettyTable:
         self._validate_option("escape_data", val)
         self._escape_data = val
 
+    @property
+    def row_filter(self) -> Callable[[RowType], bool] | None:
+        """Callable used to filter rows. Should return True to include row."""
+        return self._row_filter
+
+    @row_filter.setter
+    def row_filter(self, val: Callable[[RowType], bool] | None) -> None:
+        if val is None:
+            self._row_filter = None
+        else:
+            self._validate_option("row_filter", val)
+            self._row_filter = val
+
     ##############################
     # OPTION MIXER               #
     ##############################
@@ -1976,6 +1996,18 @@ class PrettyTable:
         rows = self._get_rows(options)
         dividers = self._get_dividers(options)
 
+        # Apply row_filter if provided
+        if options.get("row_filter"):
+            rf = options["row_filter"]
+            filtered = [(r, d) for r, d in zip(rows, dividers) if rf(r)]
+            if filtered:
+                rows, dividers = zip(*filtered)  # type: ignore[assignment]
+                rows = list(rows)
+                dividers = list(dividers)
+            else:
+                rows = []
+                dividers = []
+
         # Turn all data in all rows into Unicode, formatted as desired
         formatted_rows = self._format_rows(rows)
 
@@ -2304,6 +2336,10 @@ class PrettyTable:
                 csv_writer.writerow(self._field_names)
 
         rows = self._get_rows(options)
+        # Apply row_filter if provided
+        if options.get("row_filter"):
+            rf = options["row_filter"]
+            rows = [r for r in rows if rf(r)]
         if options["fields"]:
             rows = [
                 [d for f, d in zip(self._field_names, row) if f in options["fields"]]
@@ -2345,6 +2381,10 @@ class PrettyTable:
             else:
                 objects.append(self.field_names)
         rows = self._get_rows(options)
+        # Apply row_filter if provided
+        if options.get("row_filter"):
+            rf = options["row_filter"]
+            rows = [r for r in rows if rf(r)]
         if options["fields"]:
             for row in rows:
                 objects.append(
@@ -2449,6 +2489,10 @@ class PrettyTable:
         # Data
         lines.append("    <tbody>")
         rows = self._get_rows(options)
+        # Apply row_filter if provided
+        if options.get("row_filter"):
+            rf = options["row_filter"]
+            rows = [r for r in rows if rf(r)]
         formatted_rows = self._format_rows(rows)
         for row in formatted_rows:
             lines.append("        <tr>")
@@ -2538,6 +2582,10 @@ class PrettyTable:
         # Data
         lines.append("    <tbody>")
         rows = self._get_rows(options)
+        # Apply row_filter if provided
+        if options.get("row_filter"):
+            rf = options["row_filter"]
+            rows = [r for r in rows if rf(r)]
         formatted_rows = self._format_rows(rows)
         aligns: list[str] = []
         valigns: list[str] = []
@@ -2630,6 +2678,10 @@ class PrettyTable:
 
         # Data
         rows = self._get_rows(options)
+        # Apply row_filter if provided
+        if options.get("row_filter"):
+            rf = options["row_filter"]
+            rows = [r for r in rows if rf(r)]
         formatted_rows = self._format_rows(rows)
         for row in formatted_rows:
             wanted_data = [
@@ -2684,8 +2736,16 @@ class PrettyTable:
 
         # Data
         rows = self._get_rows(options)
+        # Apply row_filter if provided
+        if options.get("row_filter"):
+            rf = options["row_filter"]
+            rows = [r for r in rows if rf(r)]
         formatted_rows = self._format_rows(rows)
         rows = self._get_rows(options)
+        # Apply row_filter again for raw rows
+        if options.get("row_filter"):
+            rf = options["row_filter"]
+            rows = [r for r in rows if rf(r)]
         for row in formatted_rows:
             wanted_data = [
                 d for f, d in zip(self._field_names, row) if f in wanted_fields

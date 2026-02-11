@@ -106,6 +106,7 @@ class OptionsType(TypedDict):
     sortby: str | None
     reversesort: bool
     sort_key: Callable[[RowType], SupportsRichComparison]
+    row_filter: Callable[[RowType], bool] | None
     attributes: dict[str, str]
     format: bool
     hrules: HRuleStyle
@@ -170,6 +171,7 @@ class PrettyTable:
     _sortby: str | None
     _reversesort: bool
     _sort_key: Callable[[RowType], SupportsRichComparison]
+    _row_filter: Callable[[RowType], bool] | None
     _header: bool
     _header_style: HeaderStyleType
     _border: bool
@@ -288,6 +290,7 @@ class PrettyTable:
             "sortby",
             "reversesort",
             "sort_key",
+            "row_filter",
             "attributes",
             "format",
             "hrules",
@@ -367,6 +370,7 @@ class PrettyTable:
         else:
             self._reversesort = False
         self._sort_key = kwargs["sort_key"] or (lambda x: x)
+        self._row_filter = kwargs["row_filter"] or None
 
         if kwargs["escape_data"] in (True, False):
             self._escape_data = kwargs["escape_data"]
@@ -526,6 +530,9 @@ class PrettyTable:
             self._validate_field_name(option, val)
         elif option == "sort_key":
             self._validate_function(option, val)
+        elif option == "row_filter":
+            if val is not None:
+                self._validate_function(option, val)
         elif option == "hrules":
             self._validate_hrules(option, val)
         elif option == "vrules":
@@ -987,6 +994,22 @@ class PrettyTable:
     def sort_key(self, val: Callable[[RowType], SupportsRichComparison]) -> None:
         self._validate_option("sort_key", val)
         self._sort_key = val
+
+    @property
+    def row_filter(self) -> Callable[[RowType], bool] | None:
+        """Callable that filters rows to display; takes a row (list of cell values
+        in field order) and returns True to include or False to exclude
+
+        Arguments:
+
+        row_filter - a function which takes one row (list) and returns True to include
+        or False to exclude"""
+        return self._row_filter
+
+    @row_filter.setter
+    def row_filter(self, val: Callable[[RowType], bool] | None) -> None:
+        self._validate_option("row_filter", val)
+        self._row_filter = val
 
     @property
     def header(self) -> bool:
@@ -1882,6 +1905,10 @@ class PrettyTable:
         if not options["oldsortslice"]:
             rows = rows[options["start"] : options["end"]]
 
+        # Apply row filter after slicing
+        if options["row_filter"]:
+            rows = [row for row in rows if options["row_filter"](row)]
+
         return rows
 
     def _get_dividers(self, options: OptionsType) -> list[bool]:
@@ -1959,6 +1986,8 @@ class PrettyTable:
             single character string used to draw bottom-left line junctions
         sortby - name of field to sort rows by
         sort_key - sorting key function, applied to data points before sorting
+        row_filter - callable that filters rows to display; takes a row (list of cell
+            values in field order) and returns True to include or False to exclude
         reversesort - True or False to sort in descending or ascending order
         print empty - if True, stringify just the header for an empty table,
             if False return an empty string"""

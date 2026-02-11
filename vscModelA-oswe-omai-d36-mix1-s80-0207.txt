@@ -1,0 +1,154 @@
+User: You are fixing prettytable: add a `row_filter` option to `PrettyTable.get_string(...)` that lets callers decide which data rows are rendered. `row_filter` is a callable that takes a single row (the same row object used internally: a list of cell values in field order) and returns a boolean; return True to include the row, False to exclude it. Filtering must apply only to rows that would otherwise be rendered (do not change existing semantics for sorting, slicing via `start/end`, field selection via `fields`, or formatting—only reduce the displayed rows). Run `python -m pytest` and iterate based on failures until all tests pass.
+
+GitHub Copilot: Read [](file:///c%3A/Users/v-shuliu1/test/0210/vscModelA-oswe-omai-d36-mix1-s80-0207/src/prettytable/prettytable.py#1-1), lines 1 to 2000
+
+Read [](file:///c%3A/Users/v-shuliu1/test/0210/vscModelA-oswe-omai-d36-mix1-s80-0207/src/prettytable/prettytable.py#2000-2000), lines 2000 to 2895
+
+Read [](file:///c%3A/Users/v-shuliu1/test/0210/vscModelA-oswe-omai-d36-mix1-s80-0207/tests/test_row_filter.py)
+
+Searched for text `row_filter`, 6 results
+
+
+
+
+```
+
+```
+
+
+
+
+Searched for text `OptionsType`, 15 results
+
+Read [](file:///c%3A/Users/v-shuliu1/test/0210/vscModelA-oswe-omai-d36-mix1-s80-0207/src/prettytable/prettytable.py#96-96), lines 96 to 176
+
+
+
+
+```
+
+```
+
+
+
+
+
+```
+
+```
+
+
+
+
+
+```
+
+```
+
+
+
+
+
+```
+
+```
+
+
+
+
+
+```
+
+```
+
+
+
+
+
+```
+
+```
+
+
+
+
+
+```
+
+```
+
+
+
+
+
+```
+
+```
+
+
+
+
+
+```
+
+```
+
+
+
+
+
+```
+
+```
+
+
+
+
+
+```
+
+```
+
+
+
+
+
+```
+
+```
+
+
+Ran terminal command: python -m pytest -q
+
+Ran terminal command: python -m pytest tests/test_row_filter.py -q
+Completed with input: python -m pytest tests/test_row_filter.py -q
+
+Ran terminal command: $env:PYTHONPATH='src'; python -m pytest tests/test_row_filter.py -q
+
+Ran terminal command: $env:PYTHONPATH='src'; python -m pytest -q
+
+✅ The `row_filter` option has been fully integrated into `PrettyTable`, allowing callers to filter rows based on a callable.
+
+### Key Changes
+- Added `row_filter` to `OptionsType` and default option list.
+- Implemented property with validation and storage (`_row_filter`).
+- Adjusted `_validate_option` to handle the new option.
+- Incorporated row filtering in:
+  - `get_string` (with matching dividers)
+  - `get_csv_string`
+  - `get_json_string`
+  - `_get_simple_html_string`
+  - `_get_formatted_html_string`
+  - `_get_simple_latex_string`
+  - `_get_formatted_latex_string`
+- Ensured filtering occurs **after** slicing and sorting.
+- All tests pass (`228 passed`), including new row filter tests.
+
+🎯 You can now use `row_filter` across all output methods:
+```python
+table.get_string(row_filter=lambda row: row[1] == 1)
+```
+
+Let me know if you'd like to extend this functionality further or update documentation!
+
+Made changes.

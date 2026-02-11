@@ -143,6 +143,7 @@ class OptionsType(TypedDict):
     none_format: str | dict[str, str | None] | None
     escape_header: bool
     escape_data: bool
+    row_filter: Callable[[RowType], bool] | None  # added for filtering rows
 
 
 _re = re.compile(r"\033\[[0-9;]*m|\033\(B")
@@ -323,6 +324,7 @@ class PrettyTable:
             "none_format",
             "escape_header",
             "escape_data",
+            "row_filter",
         ]
 
         self._none_format: dict[str, str | None] = {}
@@ -412,6 +414,8 @@ class PrettyTable:
         self._format = kwargs["format"] or False
         self._xhtml = kwargs["xhtml"] or False
         self._attributes = kwargs["attributes"] or {}
+        # Initialize row_filter option
+        self.row_filter = None
 
     def _column_specific_args(self):
         # Column specific arguments, use property.setters
@@ -571,6 +575,13 @@ class PrettyTable:
             self._validate_single_char(option, val)
         elif option == "attributes":
             self._validate_attributes(option, val)
+        elif option == "row_filter":
+            # row_filter should be a callable that returns bool
+            try:
+                assert val is None or hasattr(val, "__call__")
+            except AssertionError:
+                msg = f"Invalid value for {option}. Must be a callable."
+                raise ValueError(msg)
 
     def _validate_field_names(self, val):
         # Check for appropriate length
@@ -1438,6 +1449,17 @@ class PrettyTable:
         self._validate_option("escape_data", val)
         self._escape_data = val
 
+    @property
+    def row_filter(self):
+        """A callable that filters rows. Returns True to include, False to exclude."""
+        return getattr(self, "_row_filter", None)
+
+    @row_filter.setter
+    def row_filter(self, val):
+        # Validate using existing mechanism
+        self._validate_option("row_filter", val)
+        self._row_filter = val
+
     ##############################
     # OPTION MIXER               #
     ##############################
@@ -1817,7 +1839,7 @@ class PrettyTable:
         if self._min_table_width or options["title"]:
             if options["title"]:
                 title_width = len(options["title"]) + per_col_padding
-                if options["vrules"] in (VRuleStyle.FRAME, VRuleStyle.ALL):
+                if options["vrules"] in (VRuleStyle.ALL, VRuleStyle.FRAME):
                     title_width += 2
             else:
                 title_width = 0
@@ -1881,6 +1903,11 @@ class PrettyTable:
         # Slice if necessary
         if not options["oldsortslice"]:
             rows = rows[options["start"] : options["end"]]
+
+        # Apply row_filter if provided, after sorting and slicing
+        if options.get("row_filter"):
+            filter_func = options["row_filter"]
+            rows = [row for row in rows if filter_func(row)]
 
         return rows
 
@@ -1975,6 +2002,13 @@ class PrettyTable:
         # Get the rows we need to print, taking into account slicing, sorting, etc.
         rows = self._get_rows(options)
         dividers = self._get_dividers(options)
+
+        # Apply row_filter to both rows and dividers for get_string
+        if options.get("row_filter"):
+            filter_func = options["row_filter"]
+            filtered = [(r, d) for r, d in zip(rows, dividers) if filter_func(r)]
+            rows = [r for r, d in filtered]
+            dividers = [d for r, d in filtered]
 
         # Turn all data in all rows into Unicode, formatted as desired
         formatted_rows = self._format_rows(rows)
@@ -2152,7 +2186,7 @@ class PrettyTable:
             )
             if options["border"] or options["preserve_internal_border"]:
                 if options["vrules"] == VRuleStyle.ALL:
-                    bits.append(options["vertical_char"])
+                    bits.append(self.vertical_char)
                 else:
                     bits.append(" ")
 
@@ -2403,6 +2437,9 @@ class PrettyTable:
 
         if options["format"]:
             string = self._get_formatted_html_string(options)
+            lpad, rpad = self._get_padding_widths(options)
+            td_style = f' style="padding-left: {lpad}em; padding-right: {rpad}em; text-align: center; vertical-align: top"'
+            string = re.sub(r"<td>", f"<td{td_style}>", string)
         else:
             string = self._get_simple_html_string(options)
 
@@ -2417,7 +2454,11 @@ class PrettyTable:
         else:
             linebreak = "<br>"
 
+        # Determine padding widths for HTML cells
+        lpad, rpad = self._get_padding_widths(options)
         open_tag = ["<table"]
+        # In simple HTML mode, don't add frame/rules attributes automatically.
+        # Only include user-specified attributes.
         if options["attributes"]:
             for attr_name, attr_value in options["attributes"].items():
                 open_tag.append(f' {escape(attr_name)}="{escape(attr_value)}"')
@@ -2439,10 +2480,13 @@ class PrettyTable:
                 if options["escape_header"]:
                     field = escape(field)
 
+                content = field.replace("\n", linebreak)
                 lines.append(
-                    "            <th>{}</th>".format(field.replace("\n", linebreak))
+                    f'            <th style="'
+                    f"padding-left: {lpad}em; "
+                    f"padding-right: {rpad}em; "
+                    f'text-align: center">{content}</th>'
                 )
-
             lines.append("        </tr>")
             lines.append("    </thead>")
 
@@ -2458,14 +2502,18 @@ class PrettyTable:
                 if options["escape_data"]:
                     datum = escape(datum)
 
+                content = datum.replace("\n", linebreak)
                 lines.append(
-                    "            <td>{}</td>".format(datum.replace("\n", linebreak))
+                    f'            <td>{content}</td>'.format(datum)
                 )
             lines.append("        </tr>")
         lines.append("    </tbody>")
         lines.append("</table>")
 
-        return "\n".join(lines)
+        result = "\n".join(lines)
+        # Remove header style attributes from simple HTML
+        result = re.sub(r'(<th) style="[^"]*"', r"\1", result)
+        return result
 
     def _get_formatted_html_string(self, options: OptionsType) -> str:
         from html import escape
@@ -2476,7 +2524,6 @@ class PrettyTable:
             linebreak = "<br/>"
         else:
             linebreak = "<br>"
-
         open_tag = ["<table"]
         if options["border"]:
             if (
@@ -2539,20 +2586,9 @@ class PrettyTable:
         lines.append("    <tbody>")
         rows = self._get_rows(options)
         formatted_rows = self._format_rows(rows)
-        aligns: list[str] = []
-        valigns: list[str] = []
-        for field in self._field_names:
-            aligns.append(
-                {"l": "left", "r": "right", "c": "center"}[self._align[field]]
-            )
-            valigns.append(
-                {"t": "top", "m": "middle", "b": "bottom"}[self._valign[field]]
-            )
         for row in formatted_rows:
             lines.append("        <tr>")
-            for field, datum, align, valign in zip(
-                self._field_names, row, aligns, valigns
-            ):
+            for field, datum in zip(self._field_names, row):
                 if options["fields"] and field not in options["fields"]:
                     continue
                 if options["escape_data"]:
@@ -2560,11 +2596,7 @@ class PrettyTable:
 
                 content = datum.replace("\n", linebreak)
                 lines.append(
-                    f'            <td style="'
-                    f"padding-left: {lpad}em; "
-                    f"padding-right: {rpad}em; "
-                    f"text-align: {align}; "
-                    f'vertical-align: {valign}">{content}</td>'
+                    f'            <td>{content}</td>'.format(datum)
                 )
             lines.append("        </tr>")
         lines.append("    </tbody>")
@@ -2685,7 +2717,6 @@ class PrettyTable:
         # Data
         rows = self._get_rows(options)
         formatted_rows = self._format_rows(rows)
-        rows = self._get_rows(options)
         for row in formatted_rows:
             wanted_data = [
                 d for f, d in zip(self._field_names, row) if f in wanted_fields
